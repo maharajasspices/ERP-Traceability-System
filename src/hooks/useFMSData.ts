@@ -535,26 +535,10 @@ export function useFMSData(options: { pagedProductionBatches?: boolean } = {}) {
       });
 
       if (error) {
-  console.error('[FMS] Edge function error:', error);
-
-  const response = (error as any).context;
-
-  if (response && typeof response.clone === 'function') {
-    try {
-      const errorBody = await response.clone().json();
-      console.error('[FMS] Edge function response body:', errorBody);
-    } catch {
-      try {
-        const errorText = await response.clone().text();
-        console.error('[FMS] Edge function response text:', errorText);
-      } catch (readError) {
-        console.error('[FMS] Could not read error response:', readError);
+        console.error('[FMS] Edge function error:', error);
+        // Edge function failed (non-2xx, not deployed, runtime error) - use direct fallback
+        return await fallbackDirect();
       }
-    }
-  }
-
-  return await fallbackDirect();
-}
 
       if (!data?.success) {
         // If the edge function responded but validation failed, return the error
@@ -2153,58 +2137,56 @@ const markTruckDeparted = async (
 
   // Consume reservations for a batch when production is completed.
   // Returns stock balances for low-stock warnings.
-  const consumeBatchReservations = async (
-    batchId: string,
-    batchNumber: string
-  ): Promise<{
-    stock_code_id: string;
-    new_quantity_on_hand: number;
-    is_low: boolean;
-  }[]> => {
-    try {
-      const { data, error } = await (supabase.rpc as any)(
-        'fms_consume_batch_reservations',
-        {
-          p_batch_id: batchId,
-          p_batch_number: batchNumber,
-          p_created_by: user?.id || null,
-        }
-      );
-
-      if (error) {
-        console.error('[FMS] Stock consumption error:', error);
-        toast.error(`Stock consumption failed: ${error.message}`);
-        throw new Error(`Stock consumption failed: ${error.message}`);
-      }
-
-      const results = (data || []).map((row: any) => ({
-        stock_code_id: row.stock_code_id,
-        new_quantity_on_hand: Number(row.new_quantity_on_hand),
-        is_low: Boolean(row.is_low),
-      }));
-
-      if (results.length === 0) {
-        toast.warning(
-          'No active reservations found for this batch. Stock was not consumed.'
-        );
-      }
-
-      return results;
-
-    } catch (err) {
-      console.error('[FMS] Stock consumption failed:', err);
-      throw err;
-
-    } finally {
-      try {
-        await fetchData(true);
-      } catch (refreshError) {
-        console.error('[FMS] Stock refresh failed:', refreshError);
-      }
-    }
-  };
-
   
+const consumeBatchReservations = async (
+  batchId: string,
+  batchNumber: string
+): Promise<{
+  stock_code_id: string;
+  new_quantity_on_hand: number;
+  is_low: boolean;
+}[]> => {
+  try {
+    const { data, error } = await (supabase.rpc as any)(
+      'fms_consume_batch_reservations',
+      {
+        p_batch_id: batchId,
+        p_batch_number: batchNumber,
+        p_created_by: user?.id || null,
+      }
+    );
+
+    if (error) {
+      console.error('[FMS] Stock consumption error:', error);
+      throw new Error(`Stock consumption failed: ${error.message}`);
+    }
+
+    const results = (data || []).map((row: any) => ({
+      stock_code_id: row.stock_code_id,
+      new_quantity_on_hand: Number(row.new_quantity_on_hand),
+      is_low: Boolean(row.is_low),
+    }));
+
+    if (results.length === 0) {
+      throw new Error(
+        'No stock reservations were found for this batch. The batch cannot be closed.'
+      );
+    }
+
+    return results;
+
+  } catch (err) {
+    console.error('[FMS] Stock consumption failed:', err);
+    throw err;
+
+  } finally {
+    try {
+      await fetchData(true);
+    } catch (refreshError) {
+      console.error('[FMS] Stock refresh failed:', refreshError);
+    }
+  }
+};
 
   // Return the reservations for a given batch (for the view dialog traceability)
   const getReservationsForBatch = (batchId: string): FMSStockReservation[] =>

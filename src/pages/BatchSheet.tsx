@@ -493,9 +493,6 @@ useEffect(() => {
           noLotsMaterials.push(material?.stock_code || req.stock_code_id);
         }
       }
-
-      
-
       const result = await addProductionBatch({
         finished_good_id: cfg.finished_good_id,
         bom_id: bom.id,
@@ -510,24 +507,8 @@ useEffect(() => {
         operator_id: user?.id || '',
         pre_weigh_materials: preWeighMaterials,
       } as any);
-
       if (result) {
-        // Reserve the EXACT quantity the BOM requires for every ingredient,
-        // expressed in that ingredient's own stock-code UOM
-        // (fms_stock_codes.unit_of_measure). Every quantity in this chain is
-        // already denominated in the ingredient's UOM: `quantity_per_batch`
-        // is authored per material, and stock levels/movements are keyed by
-        // stock code, so on-hand is in the same unit. No conversion happens
-        // and none is needed.
-        //
-        // Built from requirementList (not lotUsages) so that EVERY ingredient
-        // is reserved. Previously this branched on `lotUsages.length > 0`:
-        // as soon as any one ingredient had a FIFO lot, the reservation list
-        // was built from lotUsages alone and every ingredient WITHOUT a lot
-        // was silently dropped from the reservation.
-        //
-        // FIFO lot detail is still carried through where it exists, so
-        // reservations stay lot-traceable for consumption.
+      
         const lotQuantitiesByStock = new Map<string, number>();
         for (const lot of lotUsages) {
           lotQuantitiesByStock.set(
@@ -535,41 +516,32 @@ useEffect(() => {
             (lotQuantitiesByStock.get(lot.stock_code_id) ?? 0) + Number(lot.quantity_used),
           );
         }
-
        const reservations: {
           stock_code_id: string;
           receiving_record_id: string | null;
           internal_lot_number: string | null;
           quantity: number;
         }[] = [];
-
         for (const req of requirementList) {
           const requiredQty = Number(req.quantity) || 0;
           if (requiredQty <= 0) continue;
 
           const material = getStockCodeById(req.stock_code_id);
           const uom = material?.unit_of_measure || '';
-
           // Cap at what is actually free, so the all-or-nothing RPC
-          // (fms_reserve_batch_stock raises if ANY ingredient is short)
-          // cannot void the reservations of every other ingredient. The
-          // shortfall is reported in the low-stock warning instead.
           const stockLevel = stockLevels.find(sl => sl.stock_code_id === req.stock_code_id);
           const physical = stockLevel?.quantity_on_hand ?? 0;
           const alreadyReserved = stockLevel?.reserved_quantity ?? 0;
           const netAvailable =
             physical - alreadyReserved - (reservedSoFar.get(req.stock_code_id) ?? 0);
           const toReserve = Math.min(requiredQty, Math.max(0, netAvailable));
-
           if (toReserve <= 0) {
             lowStockWarnings.push(
               `${result.batch_number}: ${material?.stock_code || req.stock_code_id} needs ${requiredQty.toFixed(2)}${uom ? ' ' + uom : ''} but none is available.`,
             );
             continue;
           }
-
           reservedSoFar.set(req.stock_code_id, (reservedSoFar.get(req.stock_code_id) ?? 0) + toReserve);
-
           // Attach lot detail where FIFO managed to allocate it, so the
           // reservation (and its later consumption) stays lot-traceable.
           // Lots are drawn down against a running remainder so their SUM can
@@ -591,7 +563,6 @@ useEffect(() => {
             });
             remainder -= take;
           }
-
           // Any quantity not covered by a specific lot is still reserved at
           // stock-code level so the hold is never lost.
           if (remainder > 0) {
@@ -602,22 +573,18 @@ useEffect(() => {
               quantity: remainder,
             });
           }
-
           if (toReserve < requiredQty) {
             lowStockWarnings.push(
               `${result.batch_number}: ${material?.stock_code || req.stock_code_id} - reserved ${toReserve.toFixed(2)}${uom ? ' ' + uom : ''} of ${requiredQty.toFixed(2)}${uom ? ' ' + uom : ''} required (short ${(requiredQty - toReserve).toFixed(2)}).`,
             );
           }
         }
-
         createdCount++;
       }
     }
-
     await refreshData();
     if (createdCount > 0) {
       toast.success(`Successfully created ${createdCount} batch sheet${createdCount > 1 ? 's' : ''}`);
-      
       // Show low stock warnings (non-blocking - batch still created)
       if (lowStockWarnings.length > 0) {
         const uniqueWarnings = [...new Set(lowStockWarnings)];
@@ -626,124 +593,37 @@ useEffect(() => {
         });
       }
     }
-
     return createdCount;
-  };
-
-  
+  }; 
 const handleStartProduction = async (batchId: string) => {
   const batch = productionBatches.find(b => b.id === batchId);
 
-  if (batch?.status === 'cancelled') {
+  if (!batch) {
+    toast.error('Production batch not found.');
+    return;
+  }
+  if (batch.status === 'cancelled') {
     toast.error('Cannot start a cancelled batch. Reactivate it first.');
     return;
   }
-
+  const productionStart = new Date().toISOString();
   await updateProductionBatch(batchId, {
     status: 'pre_weighing',
-    production_start: new Date().toISOString(),
+    production_start: productionStart,
   });
-
-  // Reserve the required stock exactly once, when production starts.
-  // Batch sheets are created with on-hand stock and no reservation; the
-  // reservation is attached at START and consumed exactly once at CLOSE.
-  const lowStockWarnings: string[] = [];
-  const bom = getBOMByFinishedGoodId(batch.finished_good_id);
-  if (bom) {
-    const plannedQty = Number(batch.planned_batch_size) || 0;
-    const usesPercentageBom = (getStockCodeById(batch.finished_good_id) as any)?.bom_uses_percentage === true;
-    const requirementList: { stock_code_id: string; quantity: number }[] = usesPercentageBom
-      ? computeBatchMaterialRequirements(stockCodes, boms, batch.finished_good_id, plannedQty)
-      : bom.components.map((comp) => ({
-          stock_code_id: comp.material_stock_code_id,
-          quantity: comp.quantity_per_batch * plannedQty,
-        }));
-
-    const reservations: {
-      stock_code_id: string;
-      receiving_record_id: string | null;
-      internal_lot_number: string | null;
-      quantity: number;
-    }[] = [];
-
-    for (const req of requirementList) {
-      const requiredQty = Number(req.quantity) || 0;
-      if (requiredQty <= 0) continue;
-
-      const material = getStockCodeById(req.stock_code_id);
-      const uom = material?.unit_of_measure || '';
-
-      // Cap at what is actually free, so the all-or-nothing RPC
-      // (fms_reserve_batch_stock raises if ANY ingredient is short)
-      // cannot void the reservations of every other ingredient.
-      const stockLevel = stockLevels.find((sl) => sl.stock_code_id === req.stock_code_id);
-      const physical = stockLevel?.quantity_on_hand ?? 0;
-      const alreadyReserved = stockLevel?.reserved_quantity ?? 0;
-      const netAvailable = physical - alreadyReserved;
-      const toReserve = Math.min(requiredQty, Math.max(0, netAvailable));
-
-      if (toReserve <= 0) {
-        lowStockWarnings.push(
-          `${batch.batch_number}: ${material?.stock_code || req.stock_code_id} needs ${requiredQty.toFixed(2)}${uom ? ' ' + uom : ''} but none is available.`
-        );
-        continue;
-      }
-
-      let remainder = toReserve;
-      const allocatedLots = await fifoAllocateLots(req.stock_code_id, requiredQty);
-      if (allocatedLots.length > 0) {
-        for (const lot of allocatedLots) {
-          if (remainder <= 0) break;
-          const take = Math.min(Number(lot.quantity_to_use) || 0, remainder);
-          if (take <= 0) continue;
-          reservations.push({
-            stock_code_id: req.stock_code_id,
-            receiving_record_id: lot.receiving_record_id,
-            internal_lot_number: lot.internal_lot_number,
-            quantity: take,
-          });
-          remainder -= take;
-        }
-      }
-
-      // Any quantity not covered by a specific lot is still reserved at
-      // stock-code level so the hold is never lost.
-      if (remainder > 0) {
-        reservations.push({
-          stock_code_id: req.stock_code_id,
-          receiving_record_id: null,
-          internal_lot_number: null,
-          quantity: remainder,
-        });
-      }
-
-      if (toReserve < requiredQty) {
-        lowStockWarnings.push(
-          `${batch.batch_number}: ${material?.stock_code || req.stock_code_id} - reserved ${toReserve.toFixed(2)}${uom ? ' ' + uom : ''} of ${requiredQty.toFixed(2)}${uom ? ' ' + uom : ''} required (short ${(requiredQty - toReserve).toFixed(2)}).`
-        );
-      }
-    }
-
-    if (reservations.length > 0) {
-      const reserveResults = await reserveStockForBatch(batch.id, batch.batch_number, reservations);
-      if (reserveResults === null) {
-        toast.error(`Stock could not be reserved for batch ${batch.batch_number}.`);
-      }
-    }
-  }
+  // Stock is NOT reserved when production starts.
+  // Actual weighed quantities are reserved when Pre-Weigh Approved is pressed.
 
   // Pickle finished products: generate the pickle stage workflow from the
   // product's BOM dependencies (idempotent). Non-pickle batches are unaffected.
-  if (batch && isPickleBatch(batch, getStockCodeById)) {
+  if (isPickleBatch(batch, getStockCodeById)) {
     const runId = await ensurePickleRunForBatch({
       batch,
       stockCodes,
       boms,
       userId: user?.id
     });
-
     await refreshData().catch(() => undefined);
-
     try {
       const fresh = await fetchFreshBomsForPlan();
       console.log(
@@ -771,46 +651,28 @@ const handleStartProduction = async (batchId: string) => {
     } catch {
       // Verification log only
     }
-
     setSelectedBatch({
       ...batch,
       status: 'pre_weighing',
-      production_start: new Date().toISOString()
+      production_start: productionStart
     });
-
     setViewDialogOpen(true);
-
     if (runId) {
       toast.success('Production started — pickle stages generated');
     } else {
       toast.error('Production started, but pickle stages could not be generated.');
     }
-
     return;
   }
-
-    setSelectedBatch({
+  setSelectedBatch({
     ...batch,
     status: 'pre_weighing',
-    production_start: new Date().toISOString()
+    production_start: productionStart
   });
 
   setViewDialogOpen(true);
   toast.success('Production started');
 };
-
-  /**
-   * Return stock that a STARTED batch had already consumed.
-   *
-   * Once production starts, the reservation becomes real consumption and the
-   * physical stock is gone. If the batch is then cancelled or deleted, it has
-   * to be given back.
-   *
-   * Driven by the actual reservation rows rather than by BOM maths, so it is
-   * also correct for percentage BOMs - there `quantity_per_batch` is a fraction,
-   * so BOM x batch-size would restore the wrong amount. Also clears the
-   * lot-usage rows so FIFO can re-allocate those lots.
-   */
   const restoreConsumedStock = async (batchId: string, batchNumber: string) => {
     const consumed = getReservationsForBatch(batchId).filter((r) => r.status === 'consumed');
     if (consumed.length === 0) return 0;
@@ -822,7 +684,6 @@ const handleStartProduction = async (batchId: string) => {
         (byStockCode.get(r.stock_code_id) ?? 0) + Number(r.quantity_reserved ?? 0),
       );
     }
-
     let restored = 0;
     for (const [stockCodeId, quantity] of byStockCode) {
       if (quantity <= 0) continue;
@@ -838,7 +699,6 @@ const handleStartProduction = async (batchId: string) => {
       });
       restored += quantity;
     }
-
     // Mark the consumed holds as released so nothing is left consuming.
     await (supabase.from('fms_stock_reservations') as any)
       .update({
@@ -853,14 +713,11 @@ const handleStartProduction = async (batchId: string) => {
     await (supabase.from('fms_materials_used') as any)
       .delete()
       .eq('batch_id', batchId);
-
     return restored;
   };
-
   const handleCancelBatch = async (batchId: string) => {
     const batch = productionBatches.find(b => b.id === batchId);
     if (!batch) return;
-
     // How this batch's stock was handled depends on how far it got:
     //   pending  -> reserved at creation, never deducted  -> just release
     //   consumed -> production STARTED, stock already deducted -> put it back
@@ -868,7 +725,6 @@ const handleStartProduction = async (batchId: string) => {
     const reservations = getReservationsForBatch(batchId);
     const pendingReservations = reservations.filter(r => r.status === 'reserved');
     const consumedReservations = reservations.filter(r => r.status === 'consumed');
-
     if (pendingReservations.length > 0) {
       // Never started: the set-aside was never deducted, so freeing the
       // reservation restores the available Net Stock.
@@ -896,12 +752,10 @@ const handleStartProduction = async (batchId: string) => {
         const { data: materialsUsed } = await (supabase.from('fms_materials_used') as any)
           .select('receiving_record_id, quantity_used')
           .eq('batch_id', batchId);
-
         // Remove lot usage records so FIFO re-allocates to this lot
         await (supabase.from('fms_materials_used') as any)
           .delete()
           .eq('batch_id', batchId);
-
         // Restore stock for each material from the active BOM
          const bom = getBOMById(batch.bom_id);
         if (bom) {
@@ -950,32 +804,62 @@ const handleStartProduction = async (batchId: string) => {
     await refreshData();
   };
 
-  const handleApprovePreWeigh = async (
+
+const handleApprovePreWeigh = async (
   batchId: string,
   preWeighMaterials: PreWeighMaterial[]
 ) => {
-  const updates = {
-    pre_weigh_approved: true,
-    pre_weigh_approved_by: user?.id || '',
-    pre_weigh_approved_at: new Date().toISOString(),
-    pre_weigh_materials: preWeighMaterials,
-    status: 'manufacturing' as const,
-  };
+  try {
+    if (!user?.id) {
+      toast.error('You must be logged in to approve pre-weigh.');
+      return;
+    }
 
-  await updateProductionBatch(batchId, updates as any);
+    const { data, error } = await (supabase as any).rpc(
+      'fms_approve_pre_weigh_and_reserve',
+      {
+        p_batch_id: batchId,
+        p_pre_weigh_materials: preWeighMaterials,
+        p_approved_by: user.id,
+      }
+    );
 
-  setSelectedBatch(prev =>
-    prev
-      ? {
-          ...prev,
-          ...updates,
-        }
-      : null
-  );
+    if (error) {
+      console.error('[FMS] Pre-weigh approval failed:', error);
+      toast.error(`Pre-weigh approval failed: ${error.message}`);
+      return;
+    }
 
-  toast.success('Pre-weigh checks approved');
+    const result = Array.isArray(data) ? data[0] : data;
+
+    if (!result?.success) {
+      toast.error('Pre-weigh approval could not be completed.');
+      return;
+    }
+
+    const updates = {
+      pre_weigh_approved: true,
+      pre_weigh_approved_by: user.id,
+      pre_weigh_approved_at: new Date().toISOString(),
+      pre_weigh_materials: preWeighMaterials,
+      status: 'manufacturing' as const,
+    };
+
+    setSelectedBatch(prev =>
+      prev ? { ...prev, ...updates } : null
+    );
+
+    toast.success(
+      `Pre-weigh approved. ${result.reservations_created} stock allocations reserved.`
+    );
+
+  } catch (err) {
+    console.error('[FMS] Unexpected pre-weigh approval error:', err);
+    toast.error('An unexpected error occurred during pre-weigh approval.');
+  }
 };
 
+ 
  const handleUpdateStep = async (
   batchId: string,
   stepId: string,
@@ -1030,7 +914,6 @@ const handleUpdateOrganolepticCheck = async (
         }
       : check
   );
-
   await updateProductionBatch(batchId, {
     quality_checks: updatedChecks,
   });
@@ -1044,132 +927,149 @@ const handleUpdateOrganolepticCheck = async (
         }
       : null
   );
-};
+};  
+ 
 
-  
-const handleCloseBatch = async (batchId: string, finalData: {
-  actual_quantity: number;
-  product_size: number;
-  product_size_uom: string;
-  scrap_waste: number;
-  scrap_waste_uom: string;
-  waste_notes: string;
-  retention_sample_taken: boolean;
-  final_checks: FinalQualityChecks;
-}) => {
-  const batch = productionBatches.find(b => b.id === batchId);
+const handleCloseBatch = async (
+  batchId: string,
+  finalData: {
+    actual_quantity: number;
+    product_size: number;
+    product_size_uom: string;
+    scrap_waste: number;
+    scrap_waste_uom: string;
+    waste_notes: string;
+    retention_sample_taken: boolean;
+    final_checks: FinalQualityChecks;
+  }
+) => {
+  const batch = productionBatches.find(
+    b => b.id === batchId
+  );
 
-  // STEP 1: Consume reserved raw materials before closing the batch.
-  let consumptionResults: {
-    stock_code_id: string;
-    new_quantity_on_hand: number;
-    is_low: boolean;
-  }[];
+  if (!batch) {
+    toast.error('Batch could not be found. Please refresh and try again.');
+    return;
+  }
+
+  if (batch.status !== 'manufacturing') {
+    toast.error('This batch is not currently in manufacturing.');
+    return;
+  }
+
+  if (batch.pre_weigh_approved !== true) {
+    toast.error('Pre-weigh must be approved before closing this batch.');
+    return;
+  }
+
+  if (!user?.id) {
+    toast.error('You must be logged in to close this batch.');
+    return;
+  }
+
+  if (
+    !Number.isFinite(finalData.actual_quantity) ||
+    finalData.actual_quantity <= 0
+  ) {
+    toast.error('Enter a valid actual production quantity.');
+    return;
+  }
 
   try {
-    consumptionResults = await consumeBatchReservations(
-      batchId,
-      batch?.batch_number || ''
+    const { data, error } = await (supabase.rpc as any)(
+      'fms_close_production_batch_atomic',
+      {
+        p_batch_id: batchId,
+        p_final_data: {
+          actual_quantity: finalData.actual_quantity,
+          product_size: finalData.product_size,
+          product_size_uom: finalData.product_size_uom,
+          scrap_waste: finalData.scrap_waste,
+          scrap_waste_uom: finalData.scrap_waste_uom,
+          waste_notes: finalData.waste_notes,
+          retention_sample_taken: finalData.retention_sample_taken,
+          final_checks: finalData.final_checks,
+        },
+        // Every batch sheet, including pickle batch sheets,
+        // must credit its produced output to stock.
+        p_credit_finished_good: true,
+      }
     );
-  } catch (err) {
-    console.error(
-      '[BatchSheet] Stock consumption failed. Batch remains open:',
-      err
-    );
-    toast.error(
-      'Batch could not be finished because stock consumption failed. The batch remains open.'
-    );
-    return;
-  }
 
-  // STEP 2: Only close the batch after stock consumption succeeds.
-  const closedBatch = await updateProductionBatch(batchId, {
-    status: 'closed',
-    actual_quantity_produced: finalData.actual_quantity,
-    product_size: finalData.product_size,
-    scrap_waste: finalData.scrap_waste,
-    waste_notes: finalData.waste_notes,
-    retention_sample_taken: finalData.retention_sample_taken,
-    final_quality_checks: {
-      ...finalData.final_checks,
-      product_size_uom: finalData.product_size_uom,
-      scrap_waste_uom: finalData.scrap_waste_uom
-    },
-    production_end: new Date().toISOString(),
-    closed_at: new Date().toISOString(),
-    supervisor_id: user?.id,
-  });
-
-  if (!closedBatch || closedBatch.status !== 'closed') {
-    toast.error(
-      'Stock was consumed, but the batch could not be closed. Please retry closing the batch.'
-    );
-    return;
-  }
-
-  // STEP 3: Credit the finished good produced by this batch, exactly once.
-  // Pickle output is credited by the pickle stage workflow.
-  const isPickle = batch != null && isPickleBatch(batch, getStockCodeById);
-  const alreadyCredited = batch?.finished_good_stock_credited === true;
-
-  if (!isPickle && !alreadyCredited && batch?.finished_good_id) {
-    try {
-      const { error: creditError } = await (supabase.rpc as any)(
-        'fms_credit_finished_good_production',
-        {
-          p_batch_id: batchId,
-        }
+    if (error) {
+      console.error(
+        '[BatchSheet] Atomic batch closure failed:',
+        error
       );
 
-      if (creditError) {
-        throw creditError;
-      }
+      toast.error(
+        `Batch could not be closed. ${error.message}`,
+        { duration: 8000 }
+      );
+      return;
+    }
 
-      const localUpdated = await updateProductionBatch(batchId, {
-        finished_good_stock_credited: true,
+    const result = Array.isArray(data) ? data[0] : data;
+
+    if (!result?.success) {
+      toast.error(
+        'Batch closure was not confirmed. Please refresh and check the batch.'
+      );
+      return;
+    }
+
+    try {
+      await fetchData(true);
+    } catch (refreshError) {
+      console.error(
+        '[BatchSheet] Data refresh failed after closure:',
+        refreshError
+      );
+    }
+
+    toast.success(
+      `Batch ${result.batch_number || batch.batch_number} closed successfully. Raw materials consumed and finished goods credited to stock.`,
+      { duration: 6000 }
+    );
+
+    const consumptionResults =
+      result.consumption_results || [];
+
+    const closeLowStockWarnings = consumptionResults
+      .filter((item: any) => item.is_low)
+      .map((item: any) => {
+        const stockCode = getStockCodeById(
+          item.stock_code_id
+        );
+
+        return `${
+          stockCode?.stock_code || item.stock_code_id
+        } (${Number(
+          item.new_quantity_on_hand
+        ).toFixed(2)} remaining)`;
       });
 
-      if (!localUpdated) {
-        console.warn(
-          '[BatchSheet] Finished-good stock was credited, but local state could not be refreshed.'
-        );
-      }
-    } catch (err) {
-      console.error(
-        '[BatchSheet] Finished-good stock credit failed:',
-        err
-      );
-      toast.error(
-        'Batch closed, but finished-good stock could not be credited.'
+    if (closeLowStockWarnings.length > 0) {
+      const uniqueWarnings = [
+        ...new Set(closeLowStockWarnings),
+      ];
+
+      toast.warning(
+        `LOW STOCK: ${uniqueWarnings.join(', ')}`,
+        { duration: 8000 }
       );
     }
-  }
 
-  // STEP 4: Show low-stock warnings after successful consumption.
-  const closeLowStockWarnings: string[] = [];
+  } catch (err) {
+    console.error(
+      '[BatchSheet] Unexpected atomic closure error:',
+      err
+    );
 
-  for (const cr of consumptionResults) {
-    if (cr.is_low) {
-      const sc = getStockCodeById(cr.stock_code_id);
-
-      closeLowStockWarnings.push(
-        `${sc?.stock_code || cr.stock_code_id} (${cr.new_quantity_on_hand.toFixed(2)} remaining)`
-      );
-    }
-  }
-
-  toast.success('Batch closed successfully');
-
-  if (closeLowStockWarnings.length > 0) {
-    const uniqueWarnings = [...new Set(closeLowStockWarnings)];
-
-    toast.warning(
-      `⚠️ LOW STOCK: ${uniqueWarnings.join(', ')}`,
-      { duration: 8000 }
+    toast.error(
+      'An unexpected error occurred while closing the batch. Please refresh and check its status.'
     );
   }
-
-  // consumeBatchReservations already refreshes stock data.
 };
 
 
@@ -1486,6 +1386,19 @@ const handleCloseBatch = async (batchId: string, finalData: {
 //Dekete Batch Function
   const handleDeleteBatch = async (batchId: string) => {
     const batch = productionBatches.find(b => b.id === batchId);
+
+// A batch must exist and have approved pre-weigh checks before closing.
+if (!batch) {
+  toast.error('Batch not found. Cannot close this batch.');
+  return;
+}
+
+if (batch.pre_weigh_approved !== true) {
+  toast.error(
+    'Pre-weigh approval is required before this batch can be closed.'
+  );
+  return;
+}
     if (!batch) return;
 
     // Restore stock and lot usage for this batch before deletion.
@@ -2494,16 +2407,13 @@ const filteredMaterialTotal = useMemo(() => {
                 handleCloseBatch(selectedBatch.id, data);
                 setViewDialogOpen(false);
               }}
-
                   onUpdateBatch={async (updates) => {
-                await updateProductionBatch(selectedBatch.id, updates);
-
+                  await updateProductionBatch(selectedBatch.id, updates);
                 setSelectedBatch(prev =>
                   prev ? { ...prev, ...updates } : null
                 );
-        }}
-
-                            reservations={getReservationsForBatch(selectedBatch.id)}
+              }}
+              reservations={getReservationsForBatch(selectedBatch.id)}
               fifoAllocateLots={fifoAllocateLots}
               getReceivingById={getReceivingById}
             />
@@ -2512,7 +2422,6 @@ const filteredMaterialTotal = useMemo(() => {
       </Dialog>
     </div>
       </TabsContent>
-
       <TabsContent value="suggested">
         <SuggestedBatchSheets
           stockCodes={stockCodes}
@@ -2552,12 +2461,11 @@ const BatchManagement: React.FC<BatchManagementProps> = ({
   getReceivingById,
 }) => {
   const finishedGood = getStockCodeById(batch.finished_good_id);
-  
+
   // Build materials list from BOM if pre_weigh_materials is empty
   const buildMaterialsFromBOM = (): PreWeighMaterial[] => {
     const bom = getBOMById(batch.bom_id);
     if (!bom?.components?.length) return [];
-    
     return bom.components.map((comp: any) => {
       const material = getStockCodeById(comp.material_stock_code_id);
       return {
@@ -2580,7 +2488,6 @@ const BatchManagement: React.FC<BatchManagementProps> = ({
     : buildMaterialsFromBOM();
   
   const [preWeighMaterials, setPreWeighMaterials] = useState<PreWeighMaterial[]>(initialMaterials);
-
   // Auto-populate lot numbers from the database for materials that are missing
   // them. Prefers the batch's own reserved lots (recorded at batch creation),
   // falling back to a fresh FIFO allocation. The user should only need to enter
@@ -2589,13 +2496,11 @@ const BatchManagement: React.FC<BatchManagementProps> = ({
     useEffect(() => {
     if (autoFilledRef.current) return;
     if (batch.pre_weigh_approved || batch.status === 'closed' || batch.status === 'cancelled') return;
-
     const needsFill = initialMaterials.some(m => !(m.internal_lot_number || '').trim());
     if (!needsFill) {
       autoFilledRef.current = true;
       return;
     }
-
     const fillMissingLots = async () => {
       let changed = false;
       const stillMissing: string[] = [];
@@ -2647,9 +2552,7 @@ const BatchManagement: React.FC<BatchManagementProps> = ({
         setPreWeighMaterials(next);
         onUpdateBatch({ pre_weigh_materials: next });
       }
-      
     };
-
     fillMissingLots();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -2705,6 +2608,7 @@ const BatchManagement: React.FC<BatchManagementProps> = ({
         ? { ...step, step_name: editStepData.step_name, description: editStepData.description }
         : step
     );
+   
     await onUpdateBatch({ processing_steps: updatedSteps });
     setEditingStep(null);
     toast.success('Step updated');
@@ -2715,6 +2619,7 @@ const BatchManagement: React.FC<BatchManagementProps> = ({
       i === index ? { ...mat, [field]: value } : mat
     ));
     };
+    
 
   // Persist pre-weigh material edits to the database on blur
   const savePreWeighMaterials = () => {
@@ -2763,6 +2668,7 @@ const BatchManagement: React.FC<BatchManagementProps> = ({
         {/* Dispensing Materials Section - Same as print version */}
         <div className="space-y-4 border-t pt-4">
           <div className="flex items-center justify-between">
+            spice labels
             <Label className="text-base font-semibold">1. Dispensing Materials</Label>
             {batch.status === 'pre_weighing' && !batch.pre_weigh_approved && (
               <Badge variant="outline" className="text-amber-600 border-amber-600">Pending Approval</Badge>
@@ -2771,6 +2677,7 @@ const BatchManagement: React.FC<BatchManagementProps> = ({
               <Badge variant="outline" className="text-green-600 border-green-600">Approved</Badge>
             )}
           </div>
+          
           <p className="text-sm text-muted-foreground">
             {batch.status === 'pre_weighing' && !batch.pre_weigh_approved 
               ? 'Verify and approve each material with its batch number before proceeding.'

@@ -895,6 +895,10 @@ function NonConformanceReport() {
       record.record_number,
       record.factory,
       data.factory,
+      data.requesterName,
+      data.companyName,
+      data.productDescription,
+      data.ncrNumber,
       data.originatorName,
       data.productDescription,
       data.batchNumber,
@@ -1779,7 +1783,7 @@ function QualityConcessionRecord() {
 
       const recordNumber = `CON-${new Date().getFullYear()}-${Date.now()}`;
 
-      const { error } = await supabase
+      const { error } = await (supabase as any)
         .from("fms_quality_records")
         .insert({
           title: "Concession Record",
@@ -1814,15 +1818,17 @@ function QualityConcessionRecord() {
     const data = record.form_data || {};
     const search = searchTerm.toLowerCase();
 
-    return [
-      record.record_number,
-      record.factory,
-      data.requesterName,
-      data.companyName,
-      data.productDescription,
-      data.ncrNumber,
-    ].some((value) => String(value || "").toLowerCase().includes(search));
-  });
+   
+return [
+  record.record_number,
+  record.factory,
+  data.requesterName,
+  data.companyName,
+  data.productDescription,
+  data.ncrNumber,
+].some((value) => String(value || "").toLowerCase().includes(search));
+});
+
 
   const inputField = (
     label: string,
@@ -2606,7 +2612,11 @@ export default function QualityDigitalForms() {
           "Non-Conformance Report",
           "Quarantine Tag",
           "Concession Record",
-          "Quarantine Register"
+          "Quarantine Register",
+          " ",
+          "",
+          "",
+          "",
         ].includes(selectedCategory) && (
           <div className="register-paper">
             Form not found.
