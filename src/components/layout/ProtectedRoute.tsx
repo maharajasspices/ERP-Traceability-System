@@ -1,3 +1,4 @@
+
 import React from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { useFMSAuth } from '@/context/FMSAuthContext';
@@ -10,9 +11,7 @@ interface ProtectedRouteProps {
 
 export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children }) => {
   const { user, fmsUser, loading, signOut } = useFMSAuth();
-
   const location = useLocation();
-
 
   if (loading) {
     return (
@@ -22,8 +21,7 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children }) => {
     );
   }
 
-
-  // Not logged in at all
+  // Not logged in
   if (!user) {
     return <Navigate to="/auth" replace />;
   }
@@ -34,7 +32,9 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children }) => {
       <div className="flex min-h-screen flex-col items-center justify-center bg-background p-4">
         <div className="text-center">
           <ShieldX className="mx-auto h-16 w-16 text-destructive" />
-          <h1 className="mt-4 text-2xl font-bold text-foreground">Access Denied</h1>
+          <h1 className="mt-4 text-2xl font-bold text-foreground">
+            Access Denied
+          </h1>
           <p className="mt-2 text-muted-foreground">
             Your account is not authorized to access this system.
           </p>
@@ -48,18 +48,29 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children }) => {
       </div>
     );
   }
-  
-    if (fmsUser.role === 'marketing_user') {
+
+  // Marketing users can only access the marketing system
+  if (fmsUser.role === 'marketing_user') {
     return <Navigate to="/marketing-system/dashboard" replace />;
-    
-  }
-  if (
-    fmsUser.role === 'batch_operator' &&
-    location.pathname !== '/batch-sheet'
-  ) {
-    return <Navigate to='/batch-sheet' replace />
   }
 
+  // Batch operators can ONLY access Batch Sheets and Receiving Log
+  if (fmsUser.role === 'batch_operator') {
+    const allowedRoutes = [
+      '/batch-sheet',
+      '/receiving',
+    ];
+
+    const hasAccess = allowedRoutes.some(
+      (route) =>
+        location.pathname === route ||
+        location.pathname.startsWith(`${route}/`)
+    );
+
+    if (!hasAccess) {
+      return <Navigate to="/batch-sheet" replace />;
+    }
+  }
 
   return <>{children}</>;
 };

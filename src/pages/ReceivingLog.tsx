@@ -198,6 +198,8 @@ const ReceivingLog: React.FC = () => {
   // "Save COA/COC" button as the text, so attaching a late COA is one action.
   const [coaEditFile, setCoaEditFile] = useState<File | null>(null);
   const [coaEditParsing, setCoaEditParsing] = useState(false);
+  const [futureDeliveryInternalLotNumber, setFutureDeliveryInternalLotNumber] =
+  useState('');
 
 const [exportFilters, setExportFilters] = useState({
   dateFrom: '',
@@ -453,6 +455,7 @@ const statusFixAttempted = useRef<Set<string>>(new Set());
       organoleptic_ok: false,
     } as Record<string, boolean>,
   });
+ 
 
   // Multi-line receiving: queued line items sharing the same delivery details
   // (date received, supplier, invoice, receiver, quality checks, COA/COC)
@@ -498,7 +501,7 @@ const statusFixAttempted = useRef<Set<string>>(new Set());
       ),
     [receivingRecords, getStockCodeById, suppliers],
   );
-
+   
   /** Only the receipts that actually have a document attached. */
   const documentsWithFiles = useMemo(
     () => documentRows.filter((r) => r.coa_file || r.invoice_file),
@@ -1730,6 +1733,13 @@ const handleSelectAllQualityChecks = () => {
   setFutureDeliverySupplierBatchNumber(record.supplier_batch_number || '');
   setFutureDeliveryExpiryDate(record.expiry_date || '');
 
+  // Pre-fill actual delivery details with the expected details
+setFutureDeliveryActualQuantity(String(record.quantity_received));
+setFutureDeliverySupplierBatchNumber(record.supplier_batch_number || '');
+setFutureDeliveryExpiryDate(record.expiry_date || '');
+
+// Pre-fill the editable internal LOT number
+setFutureDeliveryInternalLotNumber(record.internal_lot_number || '');
   setFutureDeliveryToConfirm(record);
 
  }
@@ -4628,9 +4638,18 @@ const getExportFilteredRecords = () => {
             {getStockCode(futureDeliveryToConfirm.stock_code_id)?.description}
           </p>
 
-          <p className="text-sm">
-            <strong>LOT:</strong> {futureDeliveryToConfirm.internal_lot_number}
-          </p>
+          <div className="space-y-2">
+  <Label>Internal LOT Number</Label>
+  <Input
+    value={futureDeliveryInternalLotNumber}
+    onChange={(e) => setFutureDeliveryInternalLotNumber(e.target.value)}
+    disabled={confirmingFutureDelivery}
+    placeholder="Enter internal LOT number"
+  />
+  <p className="text-xs text-muted-foreground">
+    This is the internal LOT used for stock traceability and production.
+  </p>
+</div>
 
           <p className="text-sm">
             <strong>Supplier:</strong>{' '}

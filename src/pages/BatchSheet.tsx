@@ -852,7 +852,7 @@ const handleApprovePreWeigh = async (
     toast.success(
       `Pre-weigh approved. ${result.reservations_created} stock allocations reserved.`
     );
-
+    
   } catch (err) {
     console.error('[FMS] Unexpected pre-weigh approval error:', err);
     toast.error('An unexpected error occurred during pre-weigh approval.');
@@ -1390,6 +1390,10 @@ const handleCloseBatch = async (
 // A batch must exist and have approved pre-weigh checks before closing.
 if (!batch) {
   toast.error('Batch not found. Cannot close this batch.');
+  return;
+}
+if (!batch) {
+  toast.error('Batch not found. Cannot close this batch.')
   return;
 }
 

@@ -131,8 +131,12 @@ const allowedForViewer = new Set([
   '/suppliers'
 ]);
 
+
 const visibleMain = isBatchOperator
-  ? navItems.filter((i) => i.href === '/batch-sheet')
+  ? navItems.filter((i) =>
+      ['/batch-sheet', '/receiving'].includes(i.href)
+    )
+
   : isReceivingUser
     ? navItems.filter((i) => ['/dashboard', '/receiving'].includes(i.href))
     : isQaViewer
