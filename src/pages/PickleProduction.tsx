@@ -88,7 +88,7 @@ const STAGE_BADGE: Record<PickleStage['status'], string> = {
   COMPLETED: 'badge-active', CANCELLED: 'badge-inactive',
 };
 
-const fmtNum = (n: number | null | undefined, digits = 2): string =>
+const fmtNum = (n: number | null | undefined, digits = 3): string =>
   n == null || isNaN(Number(n)) ? '—' : Number(n).toFixed(digits).replace(/\.?0+$/, '');
 
 const daysBetween = (a: string, b: string): number => {

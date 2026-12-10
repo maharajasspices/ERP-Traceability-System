@@ -39,7 +39,7 @@ interface PreviewRow {
   shortage: number;
 }
 
-const fmt = (n: number) => (Number.isFinite(n) ? n.toFixed(2) : '—');
+const fmt = (n: number) => (Number.isFinite(n) ? n.toFixed(3) : '—');
 
 interface SummaryRow {
   stock_code_id: string;

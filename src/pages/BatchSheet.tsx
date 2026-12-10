@@ -397,7 +397,7 @@ useEffect(() => {
     const shortMaterials = totalRequired.filter(m => m.required > m.netStock);
     if (shortMaterials.length > 0) {
       lowStockWarnings.push(
-        `${shortMaterials.map(m => `${m.material?.stock_code || 'material'} (need ${m.required.toFixed(2)}, net available ${m.netStock.toFixed(2)})`).join(', ')}`
+        `${shortMaterials.map(m => `${m.material?.stock_code || 'material'} (need ${m.required.toFixed(3)}, net available ${m.netStock.toFixed(3)})`).join(', ')}`
       );
     }
     
@@ -537,7 +537,7 @@ useEffect(() => {
           const toReserve = Math.min(requiredQty, Math.max(0, netAvailable));
           if (toReserve <= 0) {
             lowStockWarnings.push(
-              `${result.batch_number}: ${material?.stock_code || req.stock_code_id} needs ${requiredQty.toFixed(2)}${uom ? ' ' + uom : ''} but none is available.`,
+              `${result.batch_number}: ${material?.stock_code || req.stock_code_id} needs ${requiredQty.toFixed(3)}${uom ? ' ' + uom : ''} but none is available.`,
             );
             continue;
           }
@@ -575,7 +575,7 @@ useEffect(() => {
           }
           if (toReserve < requiredQty) {
             lowStockWarnings.push(
-              `${result.batch_number}: ${material?.stock_code || req.stock_code_id} - reserved ${toReserve.toFixed(2)}${uom ? ' ' + uom : ''} of ${requiredQty.toFixed(2)}${uom ? ' ' + uom : ''} required (short ${(requiredQty - toReserve).toFixed(2)}).`,
+              `${result.batch_number}: ${material?.stock_code || req.stock_code_id} - reserved ${toReserve.toFixed(3)}${uom ? ' ' + uom : ''} of ${requiredQty.toFixed(3)}${uom ? ' ' + uom : ''} required (short ${(requiredQty - toReserve).toFixed(3)}).`,
             );
           }
         }
@@ -1046,7 +1046,7 @@ const handleCloseBatch = async (
           stockCode?.stock_code || item.stock_code_id
         } (${Number(
           item.new_quantity_on_hand
-        ).toFixed(2)} remaining)`;
+        ).toFixed(3)} remaining)`;
       });
 
     if (closeLowStockWarnings.length > 0) {
@@ -1115,7 +1115,7 @@ const handleCloseBatch = async (
       return `<tr>
         <td style="padding: 6px; border: 1px solid #ddd; font-size: 11px;">${escapeHtml(material?.stock_code || '')}</td>
         <td style="padding: 6px; border: 1px solid #ddd; font-size: 11px;">${escapeHtml(material?.description || '')}</td>
-        <td style="padding: 6px; border: 1px solid #ddd; text-align: right; font-size: 11px;">${qtyRequired.toFixed(2)} ${escapeHtml(material?.unit_of_measure || '')}</td>
+        <td style="padding: 6px; border: 1px solid #ddd; text-align: right; font-size: 11px;">${qtyRequired.toFixed(3)} ${escapeHtml(material?.unit_of_measure || '')}</td>
         <td style="padding: 6px; border: 1px solid #ddd; text-align: right; font-size: 11px;">${preWeighMat?.quantity_weighed != null ? `${preWeighMat.quantity_weighed} ${escapeHtml(material?.unit_of_measure || '')}` : ''}</td>
         <td style="padding: 6px; border: 1px solid #ddd; font-size: 11px;">${escapeHtml(preWeighMat?.raw_material_batch_number || '')}</td>
         <td style="padding: 6px; border: 1px solid #ddd; font-size: 11px;">${escapeHtml(preWeighMat?.internal_lot_number || '')}</td>
