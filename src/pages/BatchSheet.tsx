@@ -1409,9 +1409,10 @@ if (batch.pre_weigh_approved !== true) {
     //  pending  -> reserved, never deducted          -> release
     //  consumed -> production started, stock gone     -> give it back
     //  neither  -> legacy batch that deducted early  -> old restore path
-    const reservations = getReservationsForBatch(batchId);
-    const pendingReservations = reservations.filter(r => r.status === 'reserved');
-    const consumedReservations = reservations.filter(r => r.status === 'consumed');
+
+     const reservations = getReservationsForBatch(batchId);
+     const pendingReservations = reservations.filter(r => r.status === 'reserved');
+     const consumedReservations = reservations.filter(r => r.status === 'consumed');
 
     if (pendingReservations.length > 0) {
       const released = await releaseBatchReservations(batchId, batch.batch_number);
@@ -1968,10 +1969,12 @@ const filteredMaterialTotal = useMemo(() => {
                   {/* Live preview */}
                   <div className="flex justify-center rounded-lg border border-border bg-white p-4">
                     {(stickerManufDate || stickerBestBefore) ? (() => {
-                      const preview = renderExpirySticker(
+
+                     const preview = renderExpirySticker(
                         stickerDialogBatch.batch_number,
                         fmtStickerDate(stickerManufDate),
-                        fmtStickerDate(stickerBestBefore)
+                        fmtStickerDate(stickerBestBefore),
+                        getStockCodeById(stickerDialogBatch.finished_good_id)?.description || ''
                       );
                       return preview ? (
                         <img
@@ -2056,6 +2059,7 @@ const filteredMaterialTotal = useMemo(() => {
           </div>
           <div>
             <Label className="mb-1 block text-xs text-muted-foreground">Status</Label>
+            
             <Select value={statusFilter} onValueChange={(value) => setStatusFilter(value as BatchStatus | 'all')}>
               <SelectTrigger className="w-full sm:w-[160px]">
                 <SelectValue placeholder="Status" />

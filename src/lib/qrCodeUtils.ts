@@ -230,13 +230,15 @@ export function printQRCodes(qr1: string, qr2: string, batchNumber: string, addi
 const STICKER_SIZE_MM = 30;
 const STICKER_DPI = 300;
 
+
 export function renderExpirySticker(
   batchNumber: string,
   manufacturedDate: string,
-  bestBefore: string
+  bestBefore: string,
+  variantDescription?: string
 ): HTMLCanvasElement | null {
   const mmToPx = (mm: number) => (mm / 25.4) * STICKER_DPI;
-  const px = Math.round(mmToPx(STICKER_SIZE_MM)); // ~354 px
+  const px = Math.round(mmToPx(STICKER_SIZE_MM));
 
   const canvas = document.createElement('canvas');
   canvas.width = px;
@@ -245,14 +247,11 @@ export function renderExpirySticker(
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
 
-  // Safe margin so nothing bleeds off the sticker when the cutter is slightly
-  // off, and so text never touches the edge.
   const marginMm = 2;
   const margin = mmToPx(marginMm);
   const maxWidth = px - margin * 2;
   const centerX = px / 2;
 
-  // White background
   ctx.fillStyle = '#FFFFFF';
   ctx.fillRect(0, 0, px, px);
 
@@ -260,21 +259,15 @@ export function renderExpirySticker(
   ctx.textAlign = 'center';
   ctx.textBaseline = 'alphabetic';
 
-  // Type sizes in millimetres of cap-ish height.
-  const labelMm = 2.4;   // ~7 pt
-  const valueMm = 3.4;   // ~9.5 pt
+  const labelMm = 2.1;
+  const valueMm = 2.8;
 
-  /**
-   * Draw `text` centred at x, shrinking the font (never below minRatio of the
-   * requested size) until it fits within maxWidth. Long batch numbers would
-   * otherwise overflow the 3 cm sticker.
-   */
   const drawFitted = (
     text: string,
     x: number,
     y: number,
     sizeMm: number,
-    minRatio = 0.55
+    minRatio = 0.45
   ) => {
     let sizePx = mmToPx(sizeMm);
     const minPx = sizePx * minRatio;
@@ -288,8 +281,6 @@ export function renderExpirySticker(
     ctx.fillText(text, x, y);
   };
 
-  // Three evenly spaced rows. Baseline positions are measured from the top so
-  // the layout fills the sticker instead of bunching at the top.
   const drawSection = (
     label: string,
     value: string,
@@ -302,29 +293,41 @@ export function renderExpirySticker(
     drawFitted(value || '—', centerX, mmToPx(valueBaselineMm), valueMm);
   };
 
+  // 1. Batch number
   drawSection(
     'BATCH NUMBER:',
     batchNumber || '—',
-    6.5,
-    11.5
+    5,
+    8.5
   );
 
+  // 2. Manufactured date
   drawSection(
     'MANUFACTURED:',
     manufacturedDate || '—',
-    15.5,
-    20.5
+    11.5,
+    15
   );
 
+  // 3. Variant description
+  drawSection(
+    'VARIANT:',
+    variantDescription || '—',
+    18,
+    21.5
+  );
+
+  // 4. Best before
   drawSection(
     'BEST BEFORE:',
     bestBefore || '—',
-    24,
-    29 - marginMm * 0.5
+    24.5,
+    28.5
   );
 
   return canvas;
 }
+
 
 
 // Download the 30 x 30 mm expiry sticker as a PNG image
